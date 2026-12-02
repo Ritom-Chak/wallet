@@ -1,0 +1,135 @@
+{
+  "info": {
+    "name": "Wallet API",
+    "description": "Run the folder top to bottom (Run collection). Each request saves the IDs the next one needs and checks its own response.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8000" },
+    { "key": "accountA", "value": "" },
+    { "key": "accountB", "value": "" },
+    { "key": "idemKey", "value": "" },
+    { "key": "transferId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Create account A",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('201 Created', () => pm.response.to.have.status(201));",
+        "const body = pm.response.json();",
+        "pm.test('starts at 0', () => pm.expect(body.balance).to.eql(0));",
+        "pm.collectionVariables.set('accountA', body.id);"
+      ] } }],
+      "request": { "method": "POST", "url": "{{baseUrl}}/accounts" }
+    },
+    {
+      "name": "2. Create account B",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('201 Created', () => pm.response.to.have.status(201));",
+        "pm.collectionVariables.set('accountB', pm.response.json().id);"
+      ] } }],
+      "request": { "method": "POST", "url": "{{baseUrl}}/accounts" }
+    },
+    {
+      "name": "3. Deposit 10000 paise into A",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 OK', () => pm.response.to.have.status(200));",
+        "pm.test('A has 10000', () => pm.expect(pm.response.json().balance).to.eql(10000));"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/accounts/{{accountA}}/deposits",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"amount\": 10000\n}" }
+      }
+    },
+    {
+      "name": "4. Transfer 2500 A -> B (works)",
+      "event": [
+        { "listen": "prerequest", "script": { "exec": [
+          "// Fresh key each run; request 5 reuses it to show a replay.",
+          "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+        ] } },
+        { "listen": "test", "script": { "exec": [
+          "pm.test('201 Created', () => pm.response.to.have.status(201));",
+          "pm.test('amount is 2500', () => pm.expect(pm.response.json().amount).to.eql(2500));",
+          "pm.collectionVariables.set('transferId', pm.response.json().id);"
+        ] } }
+      ],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transfers",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idemKey}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"from_account\": \"{{accountA}}\",\n  \"to_account\": \"{{accountB}}\",\n  \"amount\": 2500\n}" }
+      }
+    },
+    {
+      "name": "5. Same transfer again, same Idempotency-Key (replayed, no extra money moves)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('201 Created', () => pm.response.to.have.status(201));",
+        "pm.test('same transfer id as before', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('transferId')));",
+        "pm.test('marked as replay', () => pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true'));"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transfers",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "Idempotency-Key", "value": "{{idemKey}}" }
+        ],
+        "body": { "mode": "raw", "raw": "{\n  \"from_account\": \"{{accountA}}\",\n  \"to_account\": \"{{accountB}}\",\n  \"amount\": 2500\n}" }
+      }
+    },
+    {
+      "name": "6. Transfer more than A has (refused)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('409 Conflict', () => pm.response.to.have.status(409));",
+        "pm.test('insufficient funds', () => pm.expect(pm.response.json().error).to.eql('insufficient funds'));"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transfers",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"from_account\": \"{{accountA}}\",\n  \"to_account\": \"{{accountB}}\",\n  \"amount\": 999999\n}" }
+      }
+    },
+    {
+      "name": "7. Bad amount (decimal paise, rejected)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('422 Unprocessable', () => pm.response.to.have.status(422));"
+      ] } }],
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/transfers",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"from_account\": \"{{accountA}}\",\n  \"to_account\": \"{{accountB}}\",\n  \"amount\": 10.5\n}" }
+      }
+    },
+    {
+      "name": "8. Get balance A (7500)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 OK', () => pm.response.to.have.status(200));",
+        "pm.test('A has 7500', () => pm.expect(pm.response.json().balance).to.eql(7500));"
+      ] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/accounts/{{accountA}}" }
+    },
+    {
+      "name": "9. Get balance B (2500)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('200 OK', () => pm.response.to.have.status(200));",
+        "pm.test('B has 2500', () => pm.expect(pm.response.json().balance).to.eql(2500));"
+      ] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/accounts/{{accountB}}" }
+    },
+    {
+      "name": "10. Unknown account (404)",
+      "event": [{ "listen": "test", "script": { "exec": [
+        "pm.test('404 Not Found', () => pm.response.to.have.status(404));"
+      ] } }],
+      "request": { "method": "GET", "url": "{{baseUrl}}/accounts/does-not-exist" }
+    }
+  ]
+}

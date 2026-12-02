@@ -1,0 +1,19 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - wallet-data:/data   # SQLite file lives here, so it survives restarts
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      retries: 5
+
+  test:
+    build: .
+    command: ["pytest", "-v"]
+    profiles: ["test"]   # not started by `docker compose up`
+
+volumes:
+  wallet-data:
